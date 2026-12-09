@@ -59,6 +59,9 @@ export class DocGenField {
     if (kind === "object") {
       return { type: `${scalarType}Res`, isEnum: false, isResponse: true, isJson: false };
     }
+    if (scalarType === "BigInt") {
+      return { type: "string", isEnum: false, isResponse: false, isJson: false };
+    }
     if (scalarType === "Json") {
       const type = fieldType === "res" ? "Prisma.JsonValue" : "Prisma.InputJsonValue";
       return { type, isEnum: false, isResponse: false, isJson: true };
@@ -102,9 +105,12 @@ export class DocGenField {
       this.processValidator({ name: "IsJSON" });
     } else if (this.scalarType === "Boolean") {
       this.processValidator({ name: "IsBoolean" });
+    } else if (this.scalarType === "BigInt") {
+      const pattern = `/${Static.BIGINT_PATTERN}/`;
+      const content = this.isArray ? `${pattern}, { each: true }` : pattern;
+      this.validators.add(new Validator({ name: "Matches", inside: { type: "number", content } }));
     } else if (
       this.scalarType === "Int" ||
-      this.scalarType === "BigInt" ||
       this.scalarType === "Float" ||
       this.scalarType === "Decimal"
     ) {
@@ -173,6 +179,8 @@ export class DocGenField {
     } else if (this.scalarField.kind === "enum") {
       const example = [`example: Object.values(${this.scalarField.type}) ${this.isArray ? "" : "[0]"}`];
       props.push(example.join());
+    } else if (this.scalarField.type === "BigInt") {
+      props.push(`example: '${Static.DEFAULT_EXAMPLES.bigint}'`);
     } else if (this.scalarField.type === "Int") {
       props.push(`example: ${Static.DEFAULT_EXAMPLES.int}`);
     } else if (
@@ -182,6 +190,11 @@ export class DocGenField {
       props.push(`example: '${Static.DEFAULT_EXAMPLES.cuid}'`);
     } else if (this.scalarField.type === "String") {
       props.push(`example: '${Static.DEFAULT_EXAMPLES.string}'`);
+    }
+
+    if (this.scalarField.type === "BigInt") {
+      const pattern = Static.BIGINT_PATTERN.replaceAll("\\", "\\\\");
+      props.push(`format: 'int64', pattern: '${pattern}'`);
     }
 
     if (this.isJson) {
