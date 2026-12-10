@@ -1,8 +1,8 @@
 name: Publish
 
 # Every change that lands on main reaches npm. A version already committed but not yet on npm is published as
-# it is; otherwise the version is bumped from the commits since the last tag (`type!:` or BREAKING CHANGE ->
-# major, `feat:` -> minor, anything else -> patch). npm accepts the upload through trusted publishing (OIDC),
+# it is; otherwise the version is bumped from the commits since the one that set the published version
+# (`type!:` or BREAKING CHANGE -> major, `feat:` -> minor, anything else -> patch). npm accepts the upload through trusted publishing (OIDC),
 # so no token lives in the repository; the package's trusted publisher on npmjs.com names this file.
 on:
   push:
@@ -26,6 +26,8 @@ permissions:
 
 jobs:
   publish:
+    # A manual run from another branch would push that branch's bump onto main and publish code that was never merged.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,8 +51,14 @@ jobs:
             exit 0
           fi
 
-          last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
-          subjects=$(git log --format='%s%n%b' ${last:+"$last..HEAD"})
+          # The baseline is the commit that set the published version, not a tag: most releases were never tagged
+          # on the remote, and an absent tag would scan the whole history and turn every fix into a minor.
+          base=$(git log -1 --format=%H -G"\"version\": \"$version\"" -- package.json)
+          if [ -z "$base" ]; then
+            echo "::error::No commit sets $version in package.json; cannot tell which commits are unreleased." >&2
+            exit 1
+          fi
+          subjects=$(git log --format='%s%n%b' "$base..HEAD")
           if grep -qE '^[a-z]+(\([^)]*\))?!:|^BREAKING CHANGE' <<<"$subjects"; then
             bump=major
           elif grep -qE '^feat(\([^)]*\))?:' <<<"$subjects"; then
