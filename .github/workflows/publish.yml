@@ -1,0 +1,69 @@
+name: Publish
+
+# Every change that lands on main reaches npm. A version already committed but not yet on npm is published as
+# it is; otherwise the version is bumped from the commits since the last tag (`type!:` or BREAKING CHANGE ->
+# major, `feat:` -> minor, anything else -> patch). npm accepts the upload through trusted publishing (OIDC),
+# so no token lives in the repository; the package's trusted publisher on npmjs.com names this file.
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/**
+      - schemas/**
+      - package.json
+      - package-lock.json
+      - tsconfig.json
+  workflow_dispatch:
+
+# Two merges in a row publish one after the other, never two bumps from the same base.
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - run: npm install --global npm@^11.5.1
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+      - name: Bump the version unless main already carries an unpublished one
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if ! npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "$name@$version is not on npm yet: publishing it as committed."
+            exit 0
+          fi
+
+          last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          subjects=$(git log --format='%s%n%b' ${last:+"$last..HEAD"})
+          if grep -qE '^[a-z]+(\([^)]*\))?!:|^BREAKING CHANGE' <<<"$subjects"; then
+            bump=major
+          elif grep -qE '^feat(\([^)]*\))?:' <<<"$subjects"; then
+            bump=minor
+          else
+            bump=patch
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          npm version "$bump" -m "%s"
+          # Pushed before the upload: if the publish fails, the next run finds this version unpublished and retries it.
+          # A push made with GITHUB_TOKEN does not start another workflow run.
+          git push --follow-tags origin HEAD:main
+
+      - run: npm publish --access public
